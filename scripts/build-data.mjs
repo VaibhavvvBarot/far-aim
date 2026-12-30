@@ -24,6 +24,10 @@ const MAX_CHANGES = 600;
 
 // ---------- small helpers ----------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Text with typography evened out, for telling real wording changes from cosmetic ones
+const sig = (t) => t.replace(/[\u2018\u2019\u201B\u2032]/g, "'").replace(/[\u201C\u201D\u2033]/g, '"')
+  .replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\u00A0/g, ' ').replace(/📖|↗/gu, '').replace(/\s+/g, ' ').replace(/\s+([,.;:)])/g, '$1').trim();
+
 async function get(url, { type = 'text', tries = 4 } = {}) {
   for (let i = 1; ; i++) {
     try {
@@ -31,7 +35,10 @@ async function get(url, { type = 'text', tries = 4 } = {}) {
       if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
       if (type === 'json') return await res.json();
       if (type === 'buf') return Buffer.from(await res.arrayBuffer());
-      return await res.text();
+      const t = await res.text();
+      // The AIM and glossary (from the Dec 24, 2026 edition on) print hyphens as minus signs
+      // ("3−2−3", "NOTE−"); keep plain hyphens so references, links and search keep working
+      return url.includes('faa.gov') ? t.replace(/\u2212/g, '-') : t;
     } catch (e) {
       if (i >= tries) throw e;
       await sleep(1500 * i);
@@ -385,13 +392,14 @@ async function fetchPcg() {
         const name = clean(el.find('dfn').first().text()).replace(/[-–‐]\s*$/, '').trim();
         el.find('dfn').remove();
         const def = el.html().replace(/^\s*[-–‐]\s*/, '').trim();
-        cur = { name, html: def ? `<p>${def}</p>` : '' };
+        cur = { name, anchor: el.attr('id') || '', html: def ? `<p>${def}</p>` : '' };
         terms.push(cur);
       } else if (cur && (el.hasClass('glossary-cross-reference') || el.hasClass('CLASS_14') || el.hasClass('CLASS_13') || el.text().trim())) {
         if (el.find('font[size="+4"]').length) return;
         el.find('a').each((__, a) => {
           const dt = $(a).attr('data-term');
-          if (dt) $(a).attr('href', `#/s/pcg-${dt}`).attr('class', 'xref').removeAttr('data-definition');
+          // resolved to our own ids once every term is known (the FAA's anchors changed format in Dec 2026)
+          if (dt) $(a).attr('href', `#/s/@pcg:${dt}`).attr('class', 'xref').removeAttr('data-definition');
           else $(a).attr('target', '_blank').attr('rel', 'noopener');
         });
         el.find('.sr-only').remove();
@@ -402,7 +410,7 @@ async function fetchPcg() {
   }
   const out = terms.filter((t) => t.name).map((t) => ({
     id: `pcg-${t.name.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '')}`,
-    doc: 'pcg', num: 'P/CG', title: t.name, html: t.html,
+    doc: 'pcg', num: 'P/CG', title: t.name, html: t.html, anchor: t.anchor,
   }));
   // de-duplicate ids
   const seen = new Map();
@@ -410,6 +418,17 @@ async function fetchPcg() {
     const n = seen.get(t.id) || 0;
     seen.set(t.id, n + 1);
     if (n) t.id += `_${n + 1}`;
+  }
+  // Point "See ..." links at our ids. Older pages used the term itself (ADVISORY_SERVICE),
+  // newer ones an anchor (pcg-advisory-service); unknown targets become plain text.
+  const byAnchor = new Map();
+  for (const t of out) { if (t.anchor) byAnchor.set(t.anchor, t.id); byAnchor.set(t.id.slice(4), t.id); }
+  for (const t of out) {
+    t.html = t.html.replace(/<a ([^>]*?)href="#\/s\/@pcg:([^"]+)"([^>]*)>([\s\S]*?)<\/a>/g, (m, a, dt, b, label) => {
+      const id = byAnchor.get(dt) || byAnchor.get(dt.replace(/^pcg-/, ''));
+      return id ? `<a ${a}href="#/s/${id}"${b}>${label}</a>` : label;
+    });
+    delete t.anchor;
   }
   console.log(`  P/CG: ${out.length} terms`);
   return out;
@@ -604,7 +623,8 @@ async function main() {
         if (s.doc !== 'pcg' || prevText.size) newChanges.push({ id: s.id, doc: s.doc, num: s.num, title: s.title, date: now, amended: s.amended || null, kind: 'added', ops: [[1, afterText.slice(0, 600)]] });
         continue;
       }
-      if (before.text !== afterText) {
+      // Typography-only edits (curly quotes, dash styles, spacing) aren't rule changes
+      if (before.text !== afterText && sig(before.text) !== sig(afterText)) {
         newChanges.push({ id: s.id, doc: s.doc, num: s.num, title: s.title, date: now, amended: s.amended || null, kind: 'changed', ops: compactDiff(before.text, afterText) });
       }
     }

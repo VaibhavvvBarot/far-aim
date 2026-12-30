@@ -61,12 +61,21 @@ for (const [id, re] of spot) {
 }
 const pcg = packs.pcg?.sections.length || 0;
 if (pcg < 1000) fail(`Pilot/Controller Glossary has only ${pcg} terms.`);
+// Links inside the app must lead somewhere (the FAA changed the glossary's link format once)
+const links = all.flatMap((sec) => [...sec.html.matchAll(/href="#\/s\/([^"?]+)"/g)].map((x) => x[1]));
+const broken = links.filter((l) => !byId.has(l));
+if (links.length && broken.length / links.length > 0.03) fail(`${broken.length} of ${links.length} links between sections lead nowhere (e.g. ${broken.slice(0, 3).join(', ')}).`);
 const defs = read('defs.json');
 if (defs.length < 100) fail(`Only ${defs.length} definitions extracted from 1.1.`);
 
 // 4. Implausibly many changes in one night usually means a parsing problem, not a rule change
+// A new AIM edition (a new "Effective" date) legitimately changes hundreds of AIM and glossary
+// entries at once, so those only count toward the limit when the edition is the same.
 const changes = read('changes.json').filter((c) => c.date === m.builtAt.slice(0, 10));
-if (!FORCE && changes.length > 250) fail(`${changes.length} sections changed in one run; that looks like a parsing problem.`);
+const newAimEdition = !!prev && prev.sources?.aim?.effective !== m.sources?.aim?.effective;
+const counted = changes.filter((c) => !(newAimEdition && (c.doc === 'aim' || c.doc === 'pcg')));
+if (newAimEdition) console.log(`New AIM edition: ${m.sources.aim.effective} (${m.sources.aim.change || ''}), was ${prev.sources?.aim?.effective}.`);
+if (!FORCE && counted.length > 250) fail(`${counted.length} sections changed in one run; that looks like a parsing problem.`);
 
 if (problems.length) {
   console.error('Data validation failed:\n- ' + problems.join('\n- '));
