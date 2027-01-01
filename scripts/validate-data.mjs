@@ -71,7 +71,10 @@ if (defs.length < 100) fail(`Only ${defs.length} definitions extracted from 1.1.
 // 4. Implausibly many changes in one night usually means a parsing problem, not a rule change
 // A new AIM edition (a new "Effective" date) legitimately changes hundreds of AIM and glossary
 // entries at once, so those only count toward the limit when the edition is the same.
-const changes = read('changes.json').filter((c) => c.date === m.builtAt.slice(0, 10));
+// On a night with nothing new the data isn't rebuilt and builtAt stays the same: the changes
+// dated that day were already checked and published, so none of them are new tonight.
+const rebuilt = !prev || prev.builtAt !== m.builtAt;
+const changes = rebuilt ? read('changes.json').filter((c) => c.date === m.builtAt.slice(0, 10)) : [];
 const newAimEdition = !!prev && prev.sources?.aim?.effective !== m.sources?.aim?.effective;
 const counted = changes.filter((c) => !(newAimEdition && (c.doc === 'aim' || c.doc === 'pcg')));
 if (newAimEdition) console.log(`New AIM edition: ${m.sources.aim.effective} (${m.sources.aim.change || ''}), was ${prev.sources?.aim?.effective}.`);
